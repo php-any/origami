@@ -19,7 +19,14 @@ func (f *SleepFunction) Call(ctx data.Context) (data.GetValue, data.Control) {
 	if ctl != nil {
 		return nil, ctl
 	}
-	i, _ := v.(data.AsInt).AsInt()
+	ai, ok := v.(data.AsInt)
+	if !ok || ai == nil {
+		return nil, data.NewTypeError(nil, fmt.Errorf("sleep(): Argument #1 ($seconds) must be of type int"))
+	}
+	i, err := ai.AsInt()
+	if err != nil {
+		return nil, data.NewTypeError(nil, err)
+	}
 	if i < 0 {
 		return nil, data.NewErrorThrowByName(nil, fmt.Errorf("sleep(): Argument #1 ($seconds) must be greater than or equal to 0"), "ValueError")
 	}

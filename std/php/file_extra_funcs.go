@@ -335,21 +335,41 @@ func (f *GetMyPidFunction) GetVariables() []data.Variable {
 
 // UsleepFunction 实现 usleep 函数
 // usleep(int $microseconds): void
+// 参数按 PHP 检查；等待等价于 time.Sleep，不取消请求，也不终止进程。
 type UsleepFunction struct{}
 
 func NewUsleepFunction() data.FuncStmt { return &UsleepFunction{} }
 
 func (f *UsleepFunction) Call(ctx data.Context) (data.GetValue, data.Control) {
-	v, _ := ctx.GetIndexValue(0)
-	if v == nil {
-		return nil, nil
+	count := len(ctx.GetCallArgs())
+	if flat := ctx.GetFlatCallArgs(); flat != nil {
+		count = len(flat)
 	}
-	if iv, ok := v.(*data.IntValue); ok {
-		if iv.Value < 0 {
-			return nil, data.NewErrorThrowByName(nil, fmt.Errorf("usleep(): Argument #1 ($microseconds) must be greater than or equal to 0"), "ValueError")
-		}
-		data.WaitRequest(ctx.GoContext(), time.Duration(iv.Value)*time.Microsecond)
+	if count > 1 {
+		return nil, data.NewErrorThrowByName(nil, fmt.Errorf("usleep() expects exactly 1 argument, %d given", count), "ArgumentCountError")
 	}
+	v, ok := ctx.GetIndexValue(0)
+	if !ok || v == nil {
+		return nil, data.NewErrorThrowByName(nil, fmt.Errorf("usleep() expects exactly 1 argument, 0 given"), "ArgumentCountError")
+	}
+	if slot := ctx.GetIndexZVal(0); slot == nil || !slot.Defined {
+		return nil, data.NewErrorThrowByName(nil, fmt.Errorf("usleep() expects exactly 1 argument, 0 given"), "ArgumentCountError")
+	}
+	if _, isNull := v.(*data.NullValue); v == nil || isNull {
+		return nil, data.NewTypeError(nil, fmt.Errorf("usleep(): Argument #1 ($microseconds) must be of type int, null given"))
+	}
+	ai, ok := v.(data.AsInt)
+	if !ok || ai == nil {
+		return nil, data.NewTypeError(nil, fmt.Errorf("usleep(): Argument #1 ($microseconds) must be of type int"))
+	}
+	usec, err := ai.AsInt()
+	if err != nil {
+		return nil, data.NewTypeError(nil, fmt.Errorf("usleep(): Argument #1 ($microseconds) must be of type int"))
+	}
+	if usec < 0 {
+		return nil, data.NewErrorThrowByName(nil, fmt.Errorf("usleep(): Argument #1 ($microseconds) must be greater than or equal to 0"), "ValueError")
+	}
+	time.Sleep(time.Duration(usec) * time.Microsecond)
 	return nil, nil
 }
 
