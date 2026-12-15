@@ -1,0 +1,15 @@
+# Drop-in language-server entry for OpenIDEA (https://github.com/l0ng-ai/openidea).
+# Merge the [[language-servers]] block into languages/php.toml (or a plugin languages
+# file), put zy-lsp on PATH, then restart language servers.
+#
+# OpenIDEA spawns: <command> <args...> over stdio JSON-RPC.
+
+[[language-servers]]
+name = "origami"
+# Prefer as an alternative; set fallback=false to make it primary when installed.
+fallback = true
+command = "zy-lsp"
+# OpenIDEA-compatible; zy-lsp also defaults to stdio without args.
+args = ["--stdio", "-log-level", "2", "-console-log=false"]
+root-markers = ["composer.json", "index.php", "zy.go"]
+install-hint = "Build Origami tools/lsp (go build -o zy-lsp .) and put it on PATH"

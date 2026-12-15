@@ -13,13 +13,14 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/php-any/origami/tools/lsp/analysis"
 	"github.com/sirupsen/logrus"
 	"github.com/sourcegraph/jsonrpc2"
 )
 
 const (
 	lsName    = "Origami Language Server"
-	lsVersion = "1.0.1"
+	lsVersion = "1.1.0-analysis"
 )
 
 // 初始化日志配置
@@ -55,6 +56,7 @@ var (
 	version    = flag.Bool("version", false, "Show version information")
 	help       = flag.Bool("help", false, "Show help information")
 	test       = flag.Bool("test", false, "Run definition jump test")
+	stdio      = flag.Bool("stdio", false, "Alias for -protocol=stdio (OpenIDEA/intelephense-style args)")
 	protocol_  = flag.String("protocol", "stdio", "Protocol to use (stdio, tcp, websocket)")
 	address    = flag.String("address", "localhost", "Address to bind to (for tcp/websocket)")
 	port       = flag.Int("port", 8800, "Port to bind to (for tcp/websocket)")
@@ -81,6 +83,9 @@ type CancelParams struct {
 
 func main() {
 	flag.Parse()
+	if *stdio {
+		*protocol_ = "stdio"
+	}
 
 	// 初始化全局日志器
 	var output io.Writer
@@ -168,11 +173,20 @@ func main() {
 	}
 
 	logrus.Infof("日志级别: %d", *logLevel)
+	logrus.Info("LSP analysis mode: lexer declaration index + no recursive exec parse on edit path")
 
-	// 初始化全局 LspVM，如果指定了扫描目录则扫描该目录
+	analysisSession.SetOnIndexed(func(u string, fs analysis.FileSymbols) {
+		if globalConn == nil {
+			return
+		}
+		publishAnalysisDiagnostics(globalConn, u, contentForURI(u), fs)
+	})
+
+	// LspVM remains for legacy completion helpers; it must NOT recursively parse.
 	if *scanDir != "" {
-		logrus.Infof("使用扫描目录模式，目录: %s", *scanDir)
-		globalLspVM = NewLspVMWithScanDir(*scanDir)
+		logrus.Infof("analysis index scan-dir: %s", *scanDir)
+		globalLspVM = NewLspVM()
+		indexWorkspaceRoots([]string{*scanDir})
 	} else {
 		globalLspVM = NewLspVM()
 	}
