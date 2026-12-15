@@ -26,20 +26,46 @@ func handleTextDocumentDefinition(ctx context.Context, req *jsonrpc2.Request) (i
 
 	logrus.Infof("请求定义跳转：%s 位置 %d:%d; req: %v", uri, position.Line, position.Character, params)
 
+	content := contentForURI(uri)
+	word := strings.TrimPrefix(getWordAtPosition(content, position), "$")
+	if word != "" {
+		if locs := definitionFromIndex(word); len(locs) > 0 {
+			logLSPResponse("textDocument/definition", locs, nil)
+			return locs, nil
+		}
+	}
+
+	// Legacy AST path only if a prior full parse left an AST (edit path no longer does).
 	doc, exists := documents[uri]
-	if !exists {
+	if !exists || doc.AST == nil {
 		return nil, nil
 	}
-
-	// 使用 AST 遍历查找定义位置
 	location := findDefinitionInAST(ctx, doc, position)
-	if location == nil {
-		return nil, nil
-	}
+	logLSPResponse("textDocument/definition", location, nil)
+	return location, nil
+}
 
-	result := location
-	logLSPResponse("textDocument/definition", result, nil)
-	return result, nil
+func definitionFromIndex(word string) []*defines.Location {
+	decls := analysisSession.Index.LookupFQN(word)
+	if len(decls) == 0 {
+		decls = analysisSession.Index.LookupName(word)
+	}
+	if len(decls) == 0 {
+		return nil
+	}
+	out := make([]*defines.Location, 0, len(decls))
+	seen := map[string]struct{}{}
+	for _, d := range decls {
+		loc := declToLocation(d)
+		key := fmt.Sprintf("%s:%d:%d", loc.URI, loc.Range.Start.Line, loc.Range.Start.Character)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		l := loc
+		out = append(out, &l)
+	}
+	return out
 }
 
 // findDefinitionInAST 在 AST 中查找定义位置

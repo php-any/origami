@@ -102,22 +102,24 @@ func (vm *LspVM) GetClass(className string) (data.ClassStmt, bool) {
 	return class, exists
 }
 
-// GetOrLoadClass 尝试获取或从磁盘加载类定义，若失败返回占位类。
+// GetOrLoadClass returns a known class or a placeholder.
+//
+// LSP isolation rule: never recursively parseFile / LoadAndRun here.
+// Recursive load was a hang/deadlock source when the execution parser
+// resolved dependencies during analysis. Workspace symbols come from
+// analysis.Index (lexer declaration scan), not from cascading parses.
 func (vm *LspVM) GetOrLoadClass(pkg string) (data.ClassStmt, data.Control) {
+	pkg = strings.TrimPrefix(pkg, "\\")
 	if class, ok := vm.GetClass(pkg); ok {
 		return class, nil
 	}
 
-	if err := vm.loadClassFromCache(pkg); err == nil {
-		if class, ok := vm.GetClass(pkg); ok {
-			return class, nil
-		}
-	} else {
-		logrus.Debugf("从缓存加载类 %s 失败：%v", pkg, err)
-	}
-
 	placeholder := newPlaceholderClass(pkg)
 	vm.mu.Lock()
+	if existing, ok := vm.classes[pkg]; ok {
+		vm.mu.Unlock()
+		return existing, nil
+	}
 	vm.classes[pkg] = placeholder
 	vm.mu.Unlock()
 	return placeholder, nil
@@ -180,24 +182,16 @@ func (vm *LspVM) GetInterface(interfaceName string) (data.InterfaceStmt, bool) {
 	return iface, exists
 }
 
-// GetOrLoadInterface 尝试获取或从磁盘加载接口定义。
+// GetOrLoadInterface returns a known interface only.
+// Never recursively parses other files during LSP analysis.
 func (vm *LspVM) GetOrLoadInterface(pkg string) (data.InterfaceStmt, data.Control) {
-	if pkg[0:1] == "\\" {
-		pkg = pkg[1:]
-	}
+	pkg = strings.TrimPrefix(pkg, "\\")
 
 	if iface, ok := vm.GetInterface(pkg); ok {
 		return iface, nil
 	}
 
-	// 使用 loadClassFromCache，因为接口和类使用相同的加载机制
-	if err := vm.loadClassFromCache(pkg); err == nil {
-		if iface, ok := vm.GetInterface(pkg); ok {
-			return iface, nil
-		}
-	}
-
-	return nil, utils.NewThrowf("找不到 %s; interface 定义需要和文件名称一致才能自动加载", pkg)
+	return nil, utils.NewThrowf("interface %s not in index (LSP does not autoload/parse on demand)", pkg)
 }
 
 // AddFunc 添加或覆盖函数。

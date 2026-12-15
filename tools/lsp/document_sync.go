@@ -6,15 +6,14 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/php-any/origami/data"
+	"github.com/php-any/origami/tools/lsp/analysis"
 	"github.com/php-any/origami/tools/lsp/defines"
-
-	"github.com/php-any/origami/node"
 	"github.com/sirupsen/logrus"
 	"github.com/sourcegraph/jsonrpc2"
 )
 
-// 处理文档打开通知
+// handleTextDocumentDidOpen indexes via lexer declaration scan only.
+// It does NOT run the execution parser on the request path.
 func handleTextDocumentDidOpen(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) (interface{}, error) {
 	logLSPCommunication("textDocument/didOpen", false, req.Params)
 
@@ -25,56 +24,23 @@ func handleTextDocumentDidOpen(ctx context.Context, conn *jsonrpc2.Conn, req *js
 
 	uri := params.TextDocument.URI
 	content := params.TextDocument.Text
-	version := params.TextDocument.Version
+	version := int32(params.TextDocument.Version)
+	path := uriToPath(uri)
 
-	logrus.Infof("文档已打开：%s", uri)
+	logrus.Infof("文档已打开（analysis scan）：%s", uri)
 
-	// 创建解析器
-	p := NewLspParser()
-	// 设置 LspVM
-	if globalLspVM != nil {
-		p.SetVM(globalLspVM)
+	fs := analysisSession.Open(uri, path, content, version)
+	documents[uri] = &DocumentInfo{
+		Content: content,
+		Version: version,
+		AST:     nil, // intentionally unused on edit path
+		Parser:  nil,
 	}
 
-	// 解析 AST
-	var ast *node.Program
-	var acl data.Control
-
-	// 如果是文件 URI，直接使用真实文件路径解析
-	if strings.HasPrefix(uri, "file://") {
-		filePath := uriToFilePath(uri)
-		ast, acl = p.ParseFile(filePath)
-		if acl != nil {
-			logrus.Warnf("解析 AST 失败 %s：%v", uri, acl)
-			// 解析失败：不在此处发送诊断，统一由 validateDocument 处理
-		}
-	}
-
-	// 无论解析是否成功都创建 DocumentInfo
-	if old, ok := documents[uri]; ok {
-		if ast != nil {
-			old.AST = ast
-			old.Version = int32(version)
-		}
-		old.Content = content
-	} else {
-		documents[uri] = &DocumentInfo{
-			Content: content,
-			Version: int32(version),
-			AST:     ast, // 可能为 nil
-			Parser:  p,
-		}
-	}
-
-	// 验证文档
-	validateDocument(conn, uri, content)
-
+	publishAnalysisDiagnostics(conn, uri, content, fs)
 	return nil, nil
 }
 
-// 解析错误的诊断由 validateDocument 统一发送
-
-// 处理文档变更通知
 func handleTextDocumentDidChange(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) (interface{}, error) {
 	logLSPCommunication("textDocument/didChange", false, req.Params)
 
@@ -84,77 +50,38 @@ func handleTextDocumentDidChange(ctx context.Context, conn *jsonrpc2.Conn, req *
 	}
 
 	uri := params.TextDocument.URI
-	version := params.TextDocument.Version
+	version := int32(params.TextDocument.Version)
+	path := uriToPath(uri)
 
-	logrus.Infof("文档已变更：%s", uri)
-
-	_, exists := documents[uri]
-	if !exists {
-		return nil, fmt.Errorf("document not found: %s", uri)
-	}
-
-	// 获取更新后的内容
 	var content string
 	for _, change := range params.ContentChanges {
 		content = change.Text
 	}
 
-	// 创建解析器
-	p := NewLspParser()
-	// 设置 LspVM
-	if globalLspVM != nil {
-		p.SetVM(globalLspVM)
-	}
-
-	// 解析 AST
-	var ast *node.Program
-	var acl data.Control
-
-	// 使用编辑器提供的最新内容来解析，而不是从磁盘读取
-
-	// 清除 LspVM 中该文件的旧符号（如果是文件 URI）
-	if strings.HasPrefix(uri, "file://") {
-		filePath := uriToFilePath(uri)
-		if globalLspVM != nil {
-			globalLspVM.ClearFile(filePath)
-		}
-	}
-
-	// 使用最新内容解析 AST
-	var filePath string
-	if strings.HasPrefix(uri, "file://") {
-		filePath = uriToFilePath(uri)
+	if doc, ok := documents[uri]; ok {
+		doc.Content = content
+		doc.Version = version
+		doc.AST = nil
 	} else {
-		filePath = "memory_content" // 非文件 URI 使用虚拟路径
+		documents[uri] = &DocumentInfo{Content: content, Version: version}
 	}
-	ast, acl = p.ParseString(content, filePath)
-	if acl != nil {
-		logrus.Warnf("重新解析 AST 失败 %s：%v", uri, acl)
-		// 解析失败时，只更新内容和版本，保留原有的 AST 和解析器
-		if existingDoc, exists := documents[uri]; exists {
-			existingDoc.Content = content
-			existingDoc.Version = int32(version)
-		}
-		// 统一由 validateDocument 发送诊断
-		validateDocument(conn, uri, content)
-		return nil, nil
-	}
-	delete(documents, uri)
-	// 只有解析成功时才重新创建 DocumentInfo
-	documents[uri] = &DocumentInfo{
-		Content: content,
-		Version: int32(version),
-		AST:     ast,
-		Parser:  p,
-	}
-	logrus.Infof("重新解析 AST 成功 %s; %v", uri, ast)
-	// 验证文档
-	validateDocument(conn, uri, content)
 
+	analysisSession.Change(uri, path, content, version)
+
+	logrus.Infof("文档已变更（debounced analysis scan）：%s v%d", uri, version)
 	return nil, nil
 }
 
-// 处理文档关闭通知
+func contentForURI(uri string) string {
+	if d, ok := analysisSession.Get(uri); ok {
+		return d.Content
+	}
+	if doc, ok := documents[uri]; ok {
+		return doc.Content
+	}
+	return ""
+}
+
 func handleTextDocumentDidClose(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Request) (interface{}, error) {
 	logLSPCommunication("textDocument/didClose", false, req.Params)
 
@@ -164,18 +91,56 @@ func handleTextDocumentDidClose(ctx context.Context, conn *jsonrpc2.Conn, req *j
 	}
 
 	uri := params.TextDocument.URI
-
 	logrus.Infof("文档已关闭：%s", uri)
-
-	// 注意：不再在此处清除 LspVM 中该文件的符号。
-	// 原先这里调用 ClearFile，会导致类/函数符号从全局索引中删除，
-	// 关闭文件后再次执行「跳转到定义」就找不到目标了（只能跳转一次）。
-	// 为了保持符号索引稳定，仅移除文档缓存，让 LspVM 继续保留已解析的符号。
-	// 修改：不删除 DocumentInfo，仅清空 Content，以便保留 AST 供后续分析使用，同时减少内存占用。
+	analysisSession.Close(uri)
 	if doc, ok := documents[uri]; ok {
 		doc.Content = ""
+		doc.AST = nil
 	}
-	// delete(documents, uri)
-
+	// Clear diagnostics
+	conn.Notify(context.Background(), "textDocument/publishDiagnostics", defines.PublishDiagnosticsParams{
+		URI:         uri,
+		Diagnostics: []defines.Diagnostic{},
+	})
 	return nil, nil
+}
+
+func publishAnalysisDiagnostics(conn *jsonrpc2.Conn, uri, content string, fs analysis.FileSymbols) {
+	if conn == nil {
+		return
+	}
+	if !strings.HasSuffix(uri, ".zy") && !strings.HasSuffix(uri, ".php") &&
+		!strings.HasSuffix(uriToPath(uri), ".zy") && !strings.HasSuffix(uriToPath(uri), ".php") {
+		return
+	}
+
+	diags := []defines.Diagnostic{}
+	// Incomplete buffers are expected; only warn when scan budget yielded nothing
+	// on non-empty content (timeout / hard failure signal).
+	if strings.TrimSpace(content) != "" && len(fs.Decls) == 0 && !looksLikeEmptyOrMarkup(content) {
+		sev := defines.DiagnosticSeverityInfo
+		src := "origami-lsp"
+		diags = append(diags, defines.Diagnostic{
+			Range: defines.Range{
+				Start: defines.Position{Line: 0, Character: 0},
+				End:   defines.Position{Line: 0, Character: 1},
+			},
+			Severity: &sev,
+			Source:   &src,
+			Message:  "analysis: no declarations scanned (buffer may be incomplete or timed out)",
+		})
+	}
+
+	_ = conn.Notify(context.Background(), "textDocument/publishDiagnostics", defines.PublishDiagnosticsParams{
+		URI:         uri,
+		Diagnostics: diags,
+	})
+}
+
+func looksLikeEmptyOrMarkup(content string) bool {
+	trim := strings.TrimSpace(content)
+	if trim == "" || trim == "<?php" || trim == "<?" {
+		return true
+	}
+	return false
 }

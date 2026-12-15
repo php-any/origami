@@ -43,7 +43,7 @@ func getWordAtPosition(content string, position defines.Position) string {
 
 // 判断是否为单词字符
 func isWordChar(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '\\' || c == '$'
 }
 
 // uriToFilePath 将 file:// URI 转换为本地文件路径，兼容不同操作系统
