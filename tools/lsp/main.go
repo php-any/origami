@@ -56,6 +56,7 @@ var (
 	version    = flag.Bool("version", false, "Show version information")
 	help       = flag.Bool("help", false, "Show help information")
 	test       = flag.Bool("test", false, "Run definition jump test")
+	stdio      = flag.Bool("stdio", false, "Alias for -protocol=stdio (OpenIDEA/intelephense-style args)")
 	protocol_  = flag.String("protocol", "stdio", "Protocol to use (stdio, tcp, websocket)")
 	address    = flag.String("address", "localhost", "Address to bind to (for tcp/websocket)")
 	port       = flag.Int("port", 8800, "Port to bind to (for tcp/websocket)")
@@ -82,6 +83,9 @@ type CancelParams struct {
 
 func main() {
 	flag.Parse()
+	if *stdio {
+		*protocol_ = "stdio"
+	}
 
 	// 初始化全局日志器
 	var output io.Writer

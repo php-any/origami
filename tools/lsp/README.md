@@ -40,3 +40,17 @@ go build -o zy-lsp .
 | Diagnostics | 轻量分析提示（不做执行解析语义检查） |
 
 遗留 AST 补全/定义路径仅在文档仍持有 AST 时启用；默认编辑路径 AST 为 `nil`。
+
+## OpenIDEA 联调
+
+[OpenIDEA](https://github.com/l0ng-ai/openidea) 通过 `languages/php.toml` 的 `command` + `args` 用 **stdio JSON-RPC** 拉起语言服务器（与 intelephense 相同）。
+
+```bash
+cd tools/lsp
+go test ./analysis/ .
+OPENIDEA_ROOT=/path/to/openidea go test -count=1 -run TestOpenIDEASmoke -v .
+go build -o zy-lsp .
+# 放到 PATH 后，把 openidea/php-origami.toml 中的 [[language-servers]] 合并进 OpenIDEA 的 languages/php.toml
+```
+
+冒烟覆盖：索引 `fixtures/php-app`、`initialize` / `didOpen` / hover / definition / documentSymbol / completion。
