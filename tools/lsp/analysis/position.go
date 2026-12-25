@@ -32,6 +32,20 @@ func isIdentByte(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '\\' || c == '$'
 }
 
+// accessBeforeIdent 若标识符起点紧挨 -> / ::，返回访问方式与接收表达式。
+func accessBeforeIdent(lineStr string, identStart int) (access, receiver string) {
+	if identStart < 2 {
+		return "", ""
+	}
+	if lineStr[identStart-2] == ':' && lineStr[identStart-1] == ':' {
+		return "::", strings.TrimSpace(lineStr[:identStart-2])
+	}
+	if lineStr[identStart-2] == '-' && lineStr[identStart-1] == '>' {
+		return "->", strings.TrimSpace(lineStr[:identStart-2])
+	}
+	return "", ""
+}
+
 // CursorContextAt extracts navigation/completion context at pos.
 func CursorContextAt(content string, line, character int) CursorContext {
 	lineStr := lineAt(content, line)
@@ -41,55 +55,27 @@ func CursorContextAt(content string, line, character int) CursorContext {
 	if character > len(lineStr) {
 		character = len(lineStr)
 	}
-	prefix := lineStr[:character]
-
-	// Member access: find last -> or ::
-	access := ""
-	memberStart := -1
-	for i := len(prefix) - 1; i >= 1; i-- {
-		if i >= 1 && prefix[i-1] == '-' && prefix[i] == '>' {
-			access = "->"
-			memberStart = i + 1
-			break
-		}
-		if i >= 1 && prefix[i-1] == ':' && prefix[i] == ':' {
-			access = "::"
-			memberStart = i + 1
-			break
-		}
-	}
-
-	var ctx CursorContext
-	ctx.Access = access
-
-	if memberStart >= 0 && memberStart <= len(prefix) {
-		recv := strings.TrimSpace(prefix[:memberStart-len(access)])
-		ctx.Receiver = recv
-		if access == "::" {
-			ctx.StaticType = strings.TrimPrefix(recv, "\\")
-		}
-		memberPart := prefix[memberStart:]
-		e := 0
-		for e < len(memberPart) && isIdentByte(memberPart[e]) {
-			e++
-		}
-		if e > 0 {
-			ctx.Member = memberPart[:e]
-		} else if member, _, _, ok := memberRangeAtLine(lineStr, character); ok {
-			ctx.Member = member
-		}
-		ctx.Word = ctx.Member
-		return ctx
-	}
 
 	start, end := identRangeAtLine(lineStr, character)
+	if start >= end {
+		return CursorContext{}
+	}
 	word := lineStr[start:end]
-	ctx.Word = word
-	ctx.Qualified = word
-	return ctx
+	acc, recv := accessBeforeIdent(lineStr, start)
+	if acc != "" {
+		return CursorContext{
+			Word:       word,
+			Qualified:  word,
+			Member:     word,
+			Receiver:   recv,
+			StaticType: strings.TrimPrefix(recv, "\\"),
+			Access:     acc,
+		}
+	}
+	return CursorContext{Word: word, Qualified: word}
 }
 
-// identRangeAtLine 返回光标所在或紧邻的标识符字节范围（不含行内其它同名子串）。
+// identRangeAtLine 返回光标所在标识符的完整字节范围；光标不在标识符上则 start==end。
 func identRangeAtLine(lineStr string, character int) (start, end int) {
 	if lineStr == "" {
 		return 0, 0
@@ -105,7 +91,8 @@ func identRangeAtLine(lineStr string, character int) (start, end int) {
 	for end < len(lineStr) && isIdentByte(lineStr[end]) {
 		end++
 	}
-	if start == end && character > 0 {
+	// 光标落在分隔符上时：仅当前一位仍是标识符字符才向左扩一整词
+	if start == end && character > 0 && isIdentByte(lineStr[character-1]) {
 		start = character - 1
 		for start > 0 && isIdentByte(lineStr[start-1]) {
 			start--
@@ -118,51 +105,7 @@ func identRangeAtLine(lineStr string, character int) (start, end int) {
 	return start, end
 }
 
-// memberRangeAtLine 若在光标前找到 -> / ::，返回其后成员名的范围。
-func memberRangeAtLine(lineStr string, character int) (member string, start, end int, ok bool) {
-	if character > len(lineStr) {
-		character = len(lineStr)
-	}
-	prefix := lineStr[:character]
-	memberStart := -1
-	accessLen := 0
-	for i := len(prefix) - 1; i >= 1; i-- {
-		if prefix[i-1] == '-' && prefix[i] == '>' {
-			memberStart = i + 1
-			accessLen = 2
-			break
-		}
-		if prefix[i-1] == ':' && prefix[i] == ':' {
-			memberStart = i + 1
-			accessLen = 2
-			break
-		}
-	}
-	if memberStart < 0 || memberStart > len(prefix) {
-		return "", 0, 0, false
-	}
-	_ = accessLen
-	memberPart := prefix[memberStart:]
-	e := 0
-	for e < len(memberPart) && isIdentByte(memberPart[e]) {
-		e++
-	}
-	if e == 0 {
-		// 成员名在光标之后
-		rest := lineStr[memberStart:]
-		e2 := 0
-		for e2 < len(rest) && isIdentByte(rest[e2]) {
-			e2++
-		}
-		if e2 > 0 && memberStart <= character && character <= memberStart+e2 {
-			return rest[:e2], memberStart, memberStart + e2, true
-		}
-		return "", 0, 0, false
-	}
-	return memberPart[:e], memberStart, memberStart + e, true
-}
-
-// WordRangeAt returns the range of the identifier at the cursor (same rules as CursorContextAt).
+// WordRangeAt 返回光标所在标识符的完整范围（与 CursorContextAt 一致）。
 func WordRangeAt(content string, line, character int) (startLine, startChar, endLine, endChar int) {
 	lineStr := lineAt(content, line)
 	if lineStr == "" {
@@ -171,11 +114,8 @@ func WordRangeAt(content string, line, character int) (startLine, startChar, end
 	if character > len(lineStr) {
 		character = len(lineStr)
 	}
-	if _, ms, me, ok := memberRangeAtLine(lineStr, character); ok {
-		return line, ms, line, me
-	}
 	start, end := identRangeAtLine(lineStr, character)
-	if start == end {
+	if start >= end {
 		return line, character, line, character
 	}
 	return line, start, line, end

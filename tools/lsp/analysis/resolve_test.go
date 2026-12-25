@@ -46,3 +46,32 @@ func TestWordRangeAtCursorOnSecondIdentifier(t *testing.T) {
 		t.Fatalf("CursorContextAt word=%q want foo", ctx.Word)
 	}
 }
+
+func TestWordRangeAtMemberAndLaterCall(t *testing.T) {
+	line := "$a->foo(); bar();"
+	content := line + "\n"
+	// foo 在列 4-7（不含括号）
+	for _, col := range []int{4, 5, 6} {
+		_, sc, _, ec := WordRangeAt(content, 0, col)
+		if sc != 4 || ec != 7 {
+			t.Fatalf("foo col=%d: range [%d,%d)", col, sc, ec)
+		}
+	}
+	ctx := CursorContextAt(content, 0, 5)
+	if ctx.Word != "foo" || ctx.Access != "->" || ctx.Receiver != "$a" {
+		t.Fatalf("member ctx=%+v", ctx)
+	}
+	// 光标在 -> 的 '>' 上（列 3），不应匹配标识符
+	_, sc, _, ec := WordRangeAt(content, 0, 3)
+	if sc != 3 || ec != 3 {
+		t.Fatalf("on '>' want empty range at 3, got [%d,%d)", sc, ec)
+	}
+	// 分号后空格再 bar，列 11-14
+	_, sc, _, ec = WordRangeAt(content, 0, 12)
+	if sc != 11 || ec != 14 {
+		t.Fatalf("bar: range [%d,%d) want [11,14)", sc, ec)
+	}
+	if ctx := CursorContextAt(content, 0, 12); ctx.Word != "bar" || ctx.Access != "" {
+		t.Fatalf("bar ctx=%+v want plain bar", ctx)
+	}
+}
