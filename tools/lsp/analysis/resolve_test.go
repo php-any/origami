@@ -75,3 +75,44 @@ func TestWordRangeAtMemberAndLaterCall(t *testing.T) {
 		t.Fatalf("bar ctx=%+v want plain bar", ctx)
 	}
 }
+
+func TestCursorContextAfterMemberOperator(t *testing.T) {
+	cases := []struct {
+		line string
+		col  int
+		acc  string
+		recv string
+		stat string
+	}{
+		{"$a->", 4, "->", "$a", ""},
+		{"Foo::", 5, "::", "Foo", "Foo"},
+		{"$this->", 7, "->", "$this", ""},
+	}
+	for _, c := range cases {
+		ctx := CursorContextAt(c.line+"\n", 0, c.col)
+		if ctx.Access != c.acc || ctx.Receiver != c.recv {
+			t.Fatalf("%q col=%d ctx=%+v want acc=%s recv=%s", c.line, c.col, ctx, c.acc, c.recv)
+		}
+		if c.stat != "" && ctx.StaticType != c.stat {
+			t.Fatalf("%q StaticType=%q want %s", c.line, ctx.StaticType, c.stat)
+		}
+	}
+	// 光标在 `>` 上仍无成员补全上下文，且 WordRangeAt 保持空
+	line := "$a->foo();"
+	_, sc, _, ec := WordRangeAt(line+"\n", 0, 3)
+	if sc != 3 || ec != 3 {
+		t.Fatalf("WordRangeAt on >: [%d,%d)", sc, ec)
+	}
+	if ctx := CursorContextAt(line+"\n", 0, 3); ctx.Access != "" {
+		t.Fatalf("on > want no access ctx=%+v", ctx)
+	}
+}
+
+func TestWordRangeAtStaticCallThenBareCall(t *testing.T) {
+	line := "Foo::bar(); baz();"
+	content := line + "\n"
+	_, sc, _, ec := WordRangeAt(content, 0, 13)
+	if sc != 12 || ec != 15 {
+		t.Fatalf("baz range [%d,%d) want [12,15)", sc, ec)
+	}
+}

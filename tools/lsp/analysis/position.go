@@ -32,6 +32,31 @@ func isIdentByte(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '\\' || c == '$'
 }
 
+// accessAtCursorAfterOperator 光标处在 -> / :: 之后、成员名尚未输入时（含行尾与空白后）。
+// 不用于光标落在 `>` / `:` 上的情况（前缀以 `-` / 单 `:` 结尾）。
+func accessAtCursorAfterOperator(lineStr string, character int) (access, receiver string, ok bool) {
+	if character > len(lineStr) {
+		character = len(lineStr)
+	}
+	if character < 2 {
+		return "", "", false
+	}
+	prefix := lineStr[:character]
+	trimmed := strings.TrimRight(prefix, " \t")
+	if len(trimmed) < 2 {
+		return "", "", false
+	}
+	if strings.HasSuffix(trimmed, "::") {
+		recv := strings.TrimSpace(trimmed[:len(trimmed)-2])
+		return "::", recv, true
+	}
+	if strings.HasSuffix(trimmed, "->") {
+		recv := strings.TrimSpace(trimmed[:len(trimmed)-2])
+		return "->", recv, true
+	}
+	return "", "", false
+}
+
 // accessBeforeIdent 若标识符起点紧挨 -> / ::，返回访问方式与接收表达式。
 func accessBeforeIdent(lineStr string, identStart int) (access, receiver string) {
 	if identStart < 2 {
@@ -58,6 +83,13 @@ func CursorContextAt(content string, line, character int) CursorContext {
 
 	start, end := identRangeAtLine(lineStr, character)
 	if start >= end {
+		if acc, recv, ok := accessAtCursorAfterOperator(lineStr, character); ok {
+			return CursorContext{
+				Access:     acc,
+				Receiver:   recv,
+				StaticType: strings.TrimPrefix(recv, "\\"),
+			}
+		}
 		return CursorContext{}
 	}
 	word := lineStr[start:end]
