@@ -64,44 +64,102 @@ func CursorContextAt(content string, line, character int) CursorContext {
 
 	if memberStart >= 0 && memberStart <= len(prefix) {
 		recv := strings.TrimSpace(prefix[:memberStart-len(access)])
-		memberPart := prefix[memberStart:]
 		ctx.Receiver = recv
 		if access == "::" {
 			ctx.StaticType = strings.TrimPrefix(recv, "\\")
 		}
-		// extract member identifier
-		end := 0
-		for end < len(memberPart) && isIdentByte(memberPart[end]) {
-			end++
+		memberPart := prefix[memberStart:]
+		e := 0
+		for e < len(memberPart) && isIdentByte(memberPart[e]) {
+			e++
 		}
-		ctx.Member = memberPart[:end]
+		if e > 0 {
+			ctx.Member = memberPart[:e]
+		} else if member, _, _, ok := memberRangeAtLine(lineStr, character); ok {
+			ctx.Member = member
+		}
 		ctx.Word = ctx.Member
 		return ctx
 	}
 
-	// Qualified name or variable at cursor
-	start := character
-	for start > 0 && isIdentByte(prefix[start-1]) {
-		start--
-	}
-	end := character
-	for end < len(lineStr) && isIdentByte(lineStr[end]) {
-		end++
-	}
-	if start == end && character > 0 {
-		// try expand from char before cursor
-		start = character - 1
-		for start > 0 && isIdentByte(lineStr[start-1]) {
-			start--
-		}
-		for end < len(lineStr) && isIdentByte(lineStr[end]) {
-			end++
-		}
-	}
+	start, end := identRangeAtLine(lineStr, character)
 	word := lineStr[start:end]
 	ctx.Word = word
 	ctx.Qualified = word
 	return ctx
+}
+
+// identRangeAtLine 返回光标所在或紧邻的标识符字节范围（不含行内其它同名子串）。
+func identRangeAtLine(lineStr string, character int) (start, end int) {
+	if lineStr == "" {
+		return 0, 0
+	}
+	if character > len(lineStr) {
+		character = len(lineStr)
+	}
+	start = character
+	for start > 0 && isIdentByte(lineStr[start-1]) {
+		start--
+	}
+	end = character
+	for end < len(lineStr) && isIdentByte(lineStr[end]) {
+		end++
+	}
+	if start == end && character > 0 {
+		start = character - 1
+		for start > 0 && isIdentByte(lineStr[start-1]) {
+			start--
+		}
+		end = character
+		for end < len(lineStr) && isIdentByte(lineStr[end]) {
+			end++
+		}
+	}
+	return start, end
+}
+
+// memberRangeAtLine 若在光标前找到 -> / ::，返回其后成员名的范围。
+func memberRangeAtLine(lineStr string, character int) (member string, start, end int, ok bool) {
+	if character > len(lineStr) {
+		character = len(lineStr)
+	}
+	prefix := lineStr[:character]
+	memberStart := -1
+	accessLen := 0
+	for i := len(prefix) - 1; i >= 1; i-- {
+		if prefix[i-1] == '-' && prefix[i] == '>' {
+			memberStart = i + 1
+			accessLen = 2
+			break
+		}
+		if prefix[i-1] == ':' && prefix[i] == ':' {
+			memberStart = i + 1
+			accessLen = 2
+			break
+		}
+	}
+	if memberStart < 0 || memberStart > len(prefix) {
+		return "", 0, 0, false
+	}
+	_ = accessLen
+	memberPart := prefix[memberStart:]
+	e := 0
+	for e < len(memberPart) && isIdentByte(memberPart[e]) {
+		e++
+	}
+	if e == 0 {
+		// 成员名在光标之后
+		rest := lineStr[memberStart:]
+		e2 := 0
+		for e2 < len(rest) && isIdentByte(rest[e2]) {
+			e2++
+		}
+		if e2 > 0 && memberStart <= character && character <= memberStart+e2 {
+			return rest[:e2], memberStart, memberStart + e2, true
+		}
+		return "", 0, 0, false
+	}
+	return memberPart[:e], memberStart, memberStart + e, true
 }
 
 // WordRangeAt returns the range of the identifier at the cursor (same rules as CursorContextAt).
@@ -110,29 +168,17 @@ func WordRangeAt(content string, line, character int) (startLine, startChar, end
 	if lineStr == "" {
 		return line, character, line, character
 	}
-	ctx := CursorContextAt(content, line, character)
-	word := ctx.Word
-	if word == "" {
+	if character > len(lineStr) {
+		character = len(lineStr)
+	}
+	if _, ms, me, ok := memberRangeAtLine(lineStr, character); ok {
+		return line, ms, line, me
+	}
+	start, end := identRangeAtLine(lineStr, character)
+	if start == end {
 		return line, character, line, character
 	}
-	// find word in line near character
-	idx := strings.Index(lineStr, word)
-	if idx < 0 {
-		// fallback: scan backward for ident
-		if character > len(lineStr) {
-			character = len(lineStr)
-		}
-		s := character
-		for s > 0 && isIdentByte(lineStr[s-1]) {
-			s--
-		}
-		e := character
-		for e < len(lineStr) && isIdentByte(lineStr[e]) {
-			e++
-		}
-		return line, s, line, e
-	}
-	return line, idx, line, idx + len(word)
+	return line, start, line, end
 }
 
 // FindOccurrences finds non-overlapping identifier occurrences of name in content.
