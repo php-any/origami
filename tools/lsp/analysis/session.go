@@ -78,9 +78,13 @@ func (s *Session) Change(uri, path, content string, version int32) {
 	s.mu.Unlock()
 }
 
-// Close removes overlay; keeps index symbols (so go-to-def still works).
+// Close removes overlay and re-syncs index from disk (or drops buffer-only files).
 func (s *Session) Close(uri string) {
+	var path string
 	s.mu.Lock()
+	if d, ok := s.docs[uri]; ok {
+		path = d.Path
+	}
 	s.cancelLocked(uri)
 	if t := s.timers[uri]; t != nil {
 		t.Stop()
@@ -88,6 +92,31 @@ func (s *Session) Close(uri string) {
 	}
 	delete(s.docs, uri)
 	s.mu.Unlock()
+
+	key := path
+	if key == "" {
+		key = uri
+	}
+	key = normalizePath(key)
+	if b, err := os.ReadFile(key); err == nil {
+		fs := ScanSource(key, string(b))
+		s.Index.Upsert(fs)
+	} else {
+		s.Index.RemoveFile(key)
+	}
+}
+
+// Save indexes saved buffer immediately (typically matches disk).
+func (s *Session) Save(uri, path, content string, version int32) FileSymbols {
+	s.mu.Lock()
+	if d, ok := s.docs[uri]; ok {
+		d.Content = content
+		d.Version = version
+	} else {
+		s.docs[uri] = &Document{URI: uri, Path: path, Version: version, Content: content}
+	}
+	s.mu.Unlock()
+	return s.indexNow(uri, path, content, version)
 }
 
 // Get returns the overlay document if present.

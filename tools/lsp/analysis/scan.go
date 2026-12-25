@@ -66,7 +66,7 @@ func ScanSource(file, content string) FileSymbols {
 				EndChar:   tok.Pos() + len(name),
 			}
 			out.Decls = append(out.Decls, d)
-			i = scanTypeBody(tokens, i, file, ns, fqn, &out)
+			i = scanTypeBody(tokens, i, file, ns, fqn, &out, &d)
 		case token.ABSTRACT, token.FINAL, token.READONLY:
 			// Peek ahead for class/function
 			j := i + 1
@@ -98,6 +98,7 @@ func ScanSource(file, content string) FileSymbols {
 			i++
 		case token.FUNC:
 			name, next := readFunctionName(tokens, i+1)
+			sigStart := next
 			i = next
 			if name == "" || name == "(" {
 				// anonymous function — skip
@@ -105,6 +106,7 @@ func ScanSource(file, content string) FileSymbols {
 				continue
 			}
 			fqn := qualify(ns, name)
+			sig := readParamSignature(tokens, sigStart)
 			out.Decls = append(out.Decls, Decl{
 				Kind:      KindFunction,
 				Name:      name,
@@ -115,7 +117,7 @@ func ScanSource(file, content string) FileSymbols {
 				Character: tok.Pos(),
 				EndLine:   tok.Line(),
 				EndChar:   tok.Pos() + len(name),
-				Detail:    "function",
+				Detail:    "function" + sig,
 			})
 			i = skipSignatureAndBody(tokens, i)
 		case token.CONST:
@@ -134,10 +136,30 @@ func ScanSource(file, content string) FileSymbols {
 					EndChar:   tok.Pos() + len(cname),
 				})
 			}
+		case token.USE:
+			imports, next := readUseImports(tokens, i, ns)
+			i = next
+			for _, imp := range imports {
+				out.Uses = append(out.Uses, imp)
+				out.Decls = append(out.Decls, Decl{
+					Kind:      KindUseImport,
+					Name:      imp.Alias,
+					FQN:       imp.FQN,
+					Namespace: ns,
+					File:      file,
+					Line:      imp.Line,
+					Character: imp.Character,
+					EndLine:   imp.EndLine,
+					EndChar:   imp.EndChar,
+				})
+			}
 		default:
 			i++
 		}
 	}
+	out.Namespace = ns
+	collectVarHintsAndRefs(&out, tokens, ns)
+	out.DiagTokens = LexicalDiagnostics(content, tokens)
 	return out
 }
 
@@ -315,7 +337,7 @@ func skipBalanced(tokens []lexer.Token, i int, open, close token.TokenType) int 
 }
 
 // scanTypeBody walks a class/interface/trait/enum body for methods/constants.
-func scanTypeBody(tokens []lexer.Token, i int, file, ns, container string, out *FileSymbols) int {
+func scanTypeBody(tokens []lexer.Token, i int, file, ns, container string, out *FileSymbols, typeDecl *Decl) int {
 	// skip extends / implements lists
 	for i < len(tokens) {
 		i = skipNL(tokens, i)
@@ -324,9 +346,21 @@ func scanTypeBody(tokens []lexer.Token, i int, file, ns, container string, out *
 		}
 		switch tokens[i].Type() {
 		case token.EXTENDS, token.IMPLEMENTS:
+			kindExt := tokens[i].Type() == token.EXTENDS
+			tok := tokens[i]
 			i++
 			for {
-				_, i = readName(tokens, i)
+				name, next := readName(tokens, i)
+				i = next
+				if name != "" {
+					out.RefSites = append(out.RefSites, RefSite{
+						IsType: true, Name: name,
+						Line: tok.Line(), Character: tok.Pos(), EndLine: tok.Line(), EndChar: tok.Pos() + len(name),
+					})
+					if kindExt && typeDecl != nil {
+						typeDecl.Detail = "extends " + name
+					}
+				}
 				i = skipNL(tokens, i)
 				if i < len(tokens) && tokens[i].Type() == token.COMMA {
 					i++
@@ -371,8 +405,10 @@ body:
 			i++
 		case token.FUNC:
 			name, next := readFunctionName(tokens, i+1)
+			sigStart := next
 			i = next
 			if name != "" {
+				sig := readParamSignature(tokens, sigStart)
 				out.Decls = append(out.Decls, Decl{
 					Kind:      KindMethod,
 					Name:      name,
@@ -384,10 +420,26 @@ body:
 					Character: tok.Pos(),
 					EndLine:   tok.Line(),
 					EndChar:   tok.Pos() + len(name),
-					Detail:    "method of " + container,
+					Detail:    "method of " + container + sig,
 				})
 			}
 			i = skipSignatureAndBody(tokens, i)
+		case token.VARIABLE:
+			vname := strings.TrimPrefix(tok.Literal(), "$")
+			out.Decls = append(out.Decls, Decl{
+				Kind:      KindProperty,
+				Name:      vname,
+				FQN:       container + "::$" + vname,
+				Namespace: ns,
+				Container: container,
+				File:      file,
+				Line:      tok.Line(),
+				Character: tok.Pos(),
+				EndLine:   tok.Line(),
+				EndChar:   tok.Pos() + len(tok.Literal()),
+				Detail:    "property",
+			})
+			i++
 		case token.CONST:
 			consts, next := readConstNames(tokens, i+1)
 			i = next
@@ -418,4 +470,118 @@ body:
 		}
 	}
 	return i
+}
+
+func readUseImports(tokens []lexer.Token, useIdx int, ns string) ([]UseImport, int) {
+	i := useIdx + 1
+	var imports []UseImport
+	_ = ns
+	for i < len(tokens) {
+		i = skipNL(tokens, i)
+		if i >= len(tokens) {
+			break
+		}
+		startTok := tokens[i]
+		if startTok.Type() == token.SEMICOLON {
+			return imports, i + 1
+		}
+		if startTok.Type() == token.LBRACE {
+			i++
+			continue
+		}
+		name, next := readName(tokens, i)
+		i = next
+		alias := ""
+		i = skipNL(tokens, i)
+		if i < len(tokens) && tokens[i].Type() == token.AS {
+			i++
+			i = skipNL(tokens, i)
+			if i < len(tokens) && tokens[i].Type() == token.IDENTIFIER {
+				alias = tokens[i].Literal()
+				i++
+			}
+		}
+		if name != "" {
+			fqn := strings.TrimPrefix(name, "\\")
+			endChar := startTok.Pos() + len(name)
+			imports = append(imports, UseImport{
+				Alias: alias, FQN: fqn,
+				Line: startTok.Line(), Character: startTok.Pos(),
+				EndLine: startTok.Line(), EndChar: endChar,
+			})
+		}
+		i = skipNL(tokens, i)
+		if i < len(tokens) && tokens[i].Type() == token.COMMA {
+			i++
+			continue
+		}
+		for i < len(tokens) && tokens[i].Type() != token.SEMICOLON && tokens[i].Type() != token.RBRACE {
+			i++
+		}
+		if i < len(tokens) && tokens[i].Type() == token.SEMICOLON {
+			i++
+		}
+		break
+	}
+	return imports, i
+}
+
+func readParamSignature(tokens []lexer.Token, i int) string {
+	i = skipNL(tokens, i)
+	if i >= len(tokens) || tokens[i].Type() != token.LPAREN {
+		return "()"
+	}
+	end := skipBalanced(tokens, i, token.LPAREN, token.RPAREN)
+	if end <= i {
+		return "()"
+	}
+	var b strings.Builder
+	b.WriteByte('(')
+	for j := i + 1; j < end-1 && j < len(tokens); j++ {
+		t := tokens[j]
+		if t.Type() == token.NEWLINE {
+			continue
+		}
+		b.WriteString(t.Literal())
+	}
+	b.WriteByte(')')
+	if len(b.String()) > 120 {
+		return "(…)"
+	}
+	return b.String()
+}
+
+func collectVarHintsAndRefs(out *FileSymbols, tokens []lexer.Token, ns string) {
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if tok.Type() == token.NEW {
+			name, next := readName(tokens, i+1)
+			if name != "" {
+				out.RefSites = append(out.RefSites, RefSite{
+					IsType: true, Name: name,
+					Line: tok.Line(), Character: tok.Pos(), EndLine: tok.Line(), EndChar: tok.Pos() + len(name),
+				})
+			}
+			i = next
+			continue
+		}
+		if tok.Type() == token.VARIABLE {
+			vname := strings.TrimPrefix(tok.Literal(), "$")
+			j := i + 1
+			j = skipNL(tokens, j)
+			if j < len(tokens) && tokens[j].Type() == token.ASSIGN {
+				j++
+				j = skipNL(tokens, j)
+				if j < len(tokens) && tokens[j].Type() == token.NEW {
+					tname, _ := readName(tokens, j+1)
+					if tname != "" {
+						out.VarHints = append(out.VarHints, VarHint{
+							Name: vname, TypeFQN: qualify(ns, strings.TrimPrefix(tname, "\\")),
+							Line: tok.Line(), Character: tok.Pos(),
+						})
+					}
+				}
+			}
+		}
+	}
 }

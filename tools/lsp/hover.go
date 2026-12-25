@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/php-any/origami/tools/lsp/analysis"
 	"github.com/php-any/origami/tools/lsp/defines"
 	"github.com/sirupsen/logrus"
 	"github.com/sourcegraph/jsonrpc2"
@@ -23,14 +24,23 @@ func handleTextDocumentHover(ctx context.Context, req *jsonrpc2.Request) (interf
 	position := params.Position
 
 	content := contentForURI(uri)
-	word := getWordAtPosition(content, position)
-	if word == "" {
-		return nil, nil
-	}
+	fs := fileSymbolsForURI(uri)
+	line := int(position.Line)
+	char := int(position.Character)
+	decls := analysis.ResolveDeclsAt(analysisSession.Index, fs, line, char, content)
 
-	markdown := hoverFromIndex(word)
+	var markdown string
+	if len(decls) > 0 {
+		markdown = declHoverMarkdown(decls[0])
+	} else {
+		word := getWordAtPosition(content, position)
+		if word == "" {
+			return nil, nil
+		}
+		markdown = hoverFromIndex(word)
+	}
 	if markdown == "" {
-		logrus.Debugf("hover: no index hit for %q", word)
+		logrus.Debugf("hover: no index hit at %d:%d", line, char)
 		return nil, nil
 	}
 

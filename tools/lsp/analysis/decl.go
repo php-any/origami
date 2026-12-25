@@ -20,6 +20,9 @@ const (
 	KindFunction
 	KindMethod
 	KindConstant
+	KindProperty
+	KindUseImport
+	KindVariable
 )
 
 func (k Kind) String() string {
@@ -40,6 +43,12 @@ func (k Kind) String() string {
 		return "method"
 	case KindConstant:
 		return "constant"
+	case KindProperty:
+		return "property"
+	case KindUseImport:
+		return "use"
+	case KindVariable:
+		return "variable"
 	default:
 		return "unknown"
 	}
@@ -61,9 +70,42 @@ type Decl struct {
 	Detail     string // optional signature hint
 }
 
+// UseImport is a file-level use statement.
+type UseImport struct {
+	Alias     string // empty → last segment of FQN
+	FQN       string
+	Line      int
+	Character int
+	EndLine   int
+	EndChar   int
+}
+
+// VarHint records a heuristic type for a local variable (LSP-only, not runtime).
+type VarHint struct {
+	Name      string // without $
+	TypeFQN   string
+	Line      int
+	Character int
+}
+
 // FileSymbols holds declarations extracted from one buffer.
 type FileSymbols struct {
-	File    string
-	Version int32
-	Decls   []Decl
+	File       string
+	Version    int32
+	Namespace  string
+	Uses       []UseImport
+	VarHints   []VarHint
+	Decls      []Decl
+	DiagTokens []LexDiag // lexical / light syntax issues from scan
+	RefSites   []RefSite // type/function references for undefined checks
+}
+
+// RefSite marks a name reference location in a file.
+type RefSite struct {
+	IsType    bool
+	Name      string
+	Line      int
+	Character int
+	EndLine   int
+	EndChar   int
 }
