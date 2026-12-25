@@ -31,11 +31,17 @@ type InitializeResult struct {
 }
 
 type ServerCapabilities struct {
-	TextDocumentSync       *TextDocumentSyncOptions `json:"textDocumentSync,omitempty"`
-	CompletionProvider     *CompletionOptions       `json:"completionProvider,omitempty"`
-	HoverProvider          *HoverOptions            `json:"hoverProvider,omitempty"`
-	DefinitionProvider     *DefinitionOptions       `json:"definitionProvider,omitempty"`
-	DocumentSymbolProvider *DocumentSymbolOptions   `json:"documentSymbolProvider,omitempty"`
+	TextDocumentSync         interface{}              `json:"textDocumentSync,omitempty"`
+	CompletionProvider       *CompletionOptions       `json:"completionProvider,omitempty"`
+	HoverProvider            interface{}              `json:"hoverProvider,omitempty"`
+	DefinitionProvider       interface{}              `json:"definitionProvider,omitempty"`
+	ReferencesProvider       *bool                    `json:"referencesProvider,omitempty"`
+	SignatureHelpProvider    *SignatureHelpOptions    `json:"signatureHelpProvider,omitempty"`
+	RenameProvider           *RenameOptions           `json:"renameProvider,omitempty"`
+	DocumentSymbolProvider   interface{}              `json:"documentSymbolProvider,omitempty"`
+	WorkspaceSymbolProvider  *bool                    `json:"workspaceSymbolProvider,omitempty"`
+	DocumentHighlightProvider *bool                   `json:"documentHighlightProvider,omitempty"`
+	FoldingRangeProvider     interface{}              `json:"foldingRangeProvider,omitempty"`
 }
 
 type ServerInfo struct {
@@ -70,6 +76,15 @@ type DefinitionOptions struct {
 
 type DocumentSymbolOptions struct {
 	WorkDoneProgressOptions
+}
+
+type SignatureHelpOptions struct {
+	TriggerCharacters   []string `json:"triggerCharacters,omitempty"`
+	RetriggerCharacters []string `json:"retriggerCharacters,omitempty"`
+}
+
+type RenameOptions struct {
+	PrepareProvider *bool `json:"prepareProvider,omitempty"`
 }
 
 type WorkDoneProgressOptions struct {
@@ -361,6 +376,131 @@ type InitializedParams struct{}
 
 type SetTraceParams struct {
 	Value string `json:"value"`
+}
+
+// Save
+type DidSaveTextDocumentParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+	Text         *string                `json:"text,omitempty"`
+}
+
+// References
+type ReferenceParams struct {
+	TextDocumentPositionParams
+	Context ReferenceContext `json:"context"`
+}
+
+type ReferenceContext struct {
+	IncludeDeclaration bool `json:"includeDeclaration"`
+}
+
+// Signature help
+type SignatureHelpParams struct {
+	TextDocumentPositionParams
+	Context *SignatureHelpContext `json:"context,omitempty"`
+}
+
+type SignatureHelpContext struct {
+	TriggerKind      SignatureHelpTriggerKind `json:"triggerKind"`
+	TriggerCharacter *string                  `json:"triggerCharacter,omitempty"`
+	ActiveSignature  *int                     `json:"activeSignature,omitempty"`
+	ActiveParameter  *int                     `json:"activeParameter,omitempty"`
+}
+
+type SignatureHelpTriggerKind int
+
+const (
+	SignatureHelpTriggerKindInvoked          SignatureHelpTriggerKind = 1
+	SignatureHelpTriggerKindTriggerCharacter SignatureHelpTriggerKind = 2
+	SignatureHelpTriggerKindContentChange    SignatureHelpTriggerKind = 3
+)
+
+type SignatureHelp struct {
+	Signatures      []SignatureInformation `json:"signatures"`
+	ActiveSignature *uint32                `json:"activeSignature,omitempty"`
+	ActiveParameter *uint32                `json:"activeParameter,omitempty"`
+}
+
+type SignatureInformation struct {
+	Label         string                 `json:"label"`
+	Documentation *MarkupContent         `json:"documentation,omitempty"`
+	Parameters    []ParameterInformation `json:"parameters,omitempty"`
+}
+
+type ParameterInformation struct {
+	Label string `json:"label"`
+}
+
+// Rename
+type RenameParams struct {
+	TextDocumentPositionParams
+	NewName string `json:"newName"`
+}
+
+type PrepareRenameParams struct {
+	TextDocumentPositionParams
+}
+
+type PrepareRenameResult struct {
+	Range   Range  `json:"range"`
+	Placeholder string `json:"placeholder,omitempty"`
+}
+
+type WorkspaceEdit struct {
+	Changes map[string][]TextEdit `json:"changes,omitempty"`
+}
+
+// Workspace symbol
+type WorkspaceSymbolParams struct {
+	Query string `json:"query"`
+}
+
+type WorkspaceSymbol struct {
+	Name          string     `json:"name"`
+	Kind          SymbolKind `json:"kind"`
+	Location      Location   `json:"location"`
+	ContainerName *string    `json:"containerName,omitempty"`
+}
+
+// Document highlight
+type DocumentHighlightParams struct {
+	TextDocumentPositionParams
+}
+
+type DocumentHighlight struct {
+	Range Range                  `json:"range"`
+	Kind  *DocumentHighlightKind `json:"kind,omitempty"`
+}
+
+type DocumentHighlightKind int
+
+const (
+	DocumentHighlightKindText  DocumentHighlightKind = 1
+	DocumentHighlightKindRead  DocumentHighlightKind = 2
+	DocumentHighlightKindWrite DocumentHighlightKind = 3
+)
+
+// Folding
+type FoldingRangeParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+}
+
+type FoldingRange struct {
+	StartLine      uint32  `json:"startLine"`
+	StartCharacter *uint32 `json:"startCharacter,omitempty"`
+	EndLine        uint32  `json:"endLine"`
+	EndCharacter   *uint32 `json:"endCharacter,omitempty"`
+	Kind           *string `json:"kind,omitempty"`
+}
+
+// Watched files
+type DidChangeWatchedFilesParams struct {
+	Changes []FileEvent `json:"changes"`
+}
+
+type FileEvent struct {
+	URI  string `json:"uri"`
+	Type int    `json:"type"` // 1=created 2=changed 3=deleted
 }
 
 // SymbolProvider 用于提供符号信息

@@ -192,3 +192,70 @@ func (idx *Index) MethodsOf(typeFQN string) []Decl {
 	}
 	return out
 }
+
+// PropertiesOf returns property declarations for a type FQN.
+func (idx *Index) PropertiesOf(typeFQN string) []Decl {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	var out []Decl
+	for _, fs := range idx.files {
+		for _, d := range fs.Decls {
+			if d.Kind == KindProperty && strings.EqualFold(d.Container, typeFQN) {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
+}
+
+// SearchSymbols returns declarations whose FQN or short name contains query (case-insensitive).
+func (idx *Index) SearchSymbols(query string) []Decl {
+	query = strings.TrimSpace(query)
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	q := strings.ToLower(query)
+	var out []Decl
+	seen := make(map[string]struct{})
+	for _, fs := range idx.files {
+		for _, d := range fs.Decls {
+			if d.Kind == KindNamespace || d.Kind == KindUseImport {
+				continue
+			}
+			if query != "" {
+				if !strings.Contains(strings.ToLower(d.FQN), q) && !strings.Contains(strings.ToLower(d.Name), q) {
+					continue
+				}
+			}
+			key := d.File + "|" + d.FQN + "|" + d.Kind.String()
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// FileSymbols returns a copy of FileSymbols for a path if indexed.
+func (idx *Index) FileSymbols(file string) (FileSymbols, bool) {
+	key := normalizePath(file)
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	fs := idx.files[key]
+	if fs == nil {
+		return FileSymbols{}, false
+	}
+	return *fs, true
+}
+
+// AllFilePaths returns indexed file paths.
+func (idx *Index) AllFilePaths() []string {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	out := make([]string, 0, len(idx.files))
+	for p := range idx.files {
+		out = append(out, p)
+	}
+	return out
+}

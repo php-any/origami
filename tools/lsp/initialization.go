@@ -21,18 +21,26 @@ func handleInitialize(ctx context.Context, req *jsonrpc2.Request) (interface{}, 
 		return nil, fmt.Errorf("failed to unmarshal initialize params: %v", err)
 	}
 
-	// 设置服务器能力
+	saveIncText := true
+	trueVal := true
 	capabilities := defines.ServerCapabilities{
 		TextDocumentSync: &defines.TextDocumentSyncOptions{
 			OpenClose: &[]bool{true}[0],
 			Change:    &[]int{1}[0], // Full sync
+			Save:      &defines.SaveOptions{IncludeText: &saveIncText},
 		},
 		CompletionProvider: &defines.CompletionOptions{
-			TriggerCharacters: []string{".", "$", ":", "\\", ">"},
+			TriggerCharacters: []string{".", "$", ":", "\\", "(", ">"},
 		},
-		HoverProvider:          &defines.HoverOptions{},
-		DefinitionProvider:     &defines.DefinitionOptions{},
-		DocumentSymbolProvider: &defines.DocumentSymbolOptions{},
+		HoverProvider:            trueVal,
+		DefinitionProvider:       trueVal,
+		ReferencesProvider:       &trueVal,
+		SignatureHelpProvider:    &defines.SignatureHelpOptions{TriggerCharacters: []string{"(", ","}},
+		RenameProvider:           &defines.RenameOptions{PrepareProvider: &trueVal},
+		DocumentSymbolProvider:   trueVal,
+		WorkspaceSymbolProvider:  &trueVal,
+		DocumentHighlightProvider: &trueVal,
+		FoldingRangeProvider:     trueVal,
 	}
 
 	version := lsVersion

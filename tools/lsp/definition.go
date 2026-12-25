@@ -9,6 +9,7 @@ import (
 
 	"github.com/php-any/origami/data"
 	"github.com/php-any/origami/node"
+	"github.com/php-any/origami/tools/lsp/analysis"
 	"github.com/php-any/origami/tools/lsp/defines"
 	"github.com/sirupsen/logrus"
 	"github.com/sourcegraph/jsonrpc2"
@@ -27,6 +28,18 @@ func handleTextDocumentDefinition(ctx context.Context, req *jsonrpc2.Request) (i
 	logrus.Infof("请求定义跳转：%s 位置 %d:%d; req: %v", uri, position.Line, position.Character, params)
 
 	content := contentForURI(uri)
+	fs := fileSymbolsForURI(uri)
+	line := int(position.Line)
+	char := int(position.Character)
+	if decls := analysis.ResolveDeclsAt(analysisSession.Index, fs, line, char, content); len(decls) > 0 {
+		locs := make([]*defines.Location, 0, len(decls))
+		for _, d := range decls {
+			loc := declToLocation(d)
+			locs = append(locs, &loc)
+		}
+		logLSPResponse("textDocument/definition", locs, nil)
+		return locs, nil
+	}
 	word := strings.TrimPrefix(getWordAtPosition(content, position), "$")
 	if word != "" {
 		if locs := definitionFromIndex(word); len(locs) > 0 {

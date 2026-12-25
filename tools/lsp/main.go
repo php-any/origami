@@ -20,7 +20,7 @@ import (
 
 const (
 	lsName    = "Origami Language Server"
-	lsVersion = "1.1.0-analysis"
+	lsVersion = "1.2.0-analysis"
 )
 
 // 初始化日志配置
@@ -341,6 +341,24 @@ func handleRequest(ctx context.Context, conn *jsonrpc2.Conn, req *jsonrpc2.Reque
 	case "textDocument/documentSymbol":
 		// 文档符号请求（大纲）
 		return handleTextDocumentDocumentSymbol(reqCtx, req)
+	case "textDocument/references":
+		return handleTextDocumentReferences(reqCtx, req)
+	case "textDocument/signatureHelp":
+		return handleTextDocumentSignatureHelp(reqCtx, req)
+	case "textDocument/prepareRename":
+		return handleTextDocumentPrepareRename(reqCtx, req)
+	case "textDocument/rename":
+		return handleTextDocumentRename(reqCtx, req)
+	case "textDocument/documentHighlight":
+		return handleTextDocumentDocumentHighlight(reqCtx, req)
+	case "textDocument/foldingRange":
+		return handleTextDocumentFoldingRange(reqCtx, req)
+	case "textDocument/didSave":
+		return handleTextDocumentDidSave(reqCtx, conn, req)
+	case "workspace/symbol":
+		return handleWorkspaceSymbol(reqCtx, req)
+	case "workspace/didChangeWatchedFiles":
+		return handleWorkspaceDidChangeWatchedFiles(reqCtx, conn, req)
 	case "$/setTrace":
 		// 设置追踪级别
 		return handleSetTrace(reqCtx, req)

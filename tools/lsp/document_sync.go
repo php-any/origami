@@ -114,22 +114,7 @@ func publishAnalysisDiagnostics(conn *jsonrpc2.Conn, uri, content string, fs ana
 		return
 	}
 
-	diags := []defines.Diagnostic{}
-	// Incomplete buffers are expected; only warn when scan budget yielded nothing
-	// on non-empty content (timeout / hard failure signal).
-	if strings.TrimSpace(content) != "" && len(fs.Decls) == 0 && !looksLikeEmptyOrMarkup(content) {
-		sev := defines.DiagnosticSeverityInfo
-		src := "origami-lsp"
-		diags = append(diags, defines.Diagnostic{
-			Range: defines.Range{
-				Start: defines.Position{Line: 0, Character: 0},
-				End:   defines.Position{Line: 0, Character: 1},
-			},
-			Severity: &sev,
-			Source:   &src,
-			Message:  "analysis: no declarations scanned (buffer may be incomplete or timed out)",
-		})
-	}
+	diags := diagnosticsFromFileSymbols(content, fs)
 
 	_ = conn.Notify(context.Background(), "textDocument/publishDiagnostics", defines.PublishDiagnosticsParams{
 		URI:         uri,

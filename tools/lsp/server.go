@@ -50,9 +50,16 @@ func declHoverMarkdown(d analysis.Decl) string {
 	case analysis.KindClass, analysis.KindInterface, analysis.KindTrait, analysis.KindEnum:
 		return "**" + d.Kind.String() + "** `" + d.FQN + "`"
 	case analysis.KindFunction:
-		return "**function** `" + d.FQN + "()`"
+		sig := strings.TrimPrefix(d.Detail, "function")
+		return "**function** `" + d.FQN + "`" + sig
 	case analysis.KindMethod:
-		return "**method** `" + d.FQN + "()`"
+		sig := d.Detail
+		if strings.HasPrefix(sig, "method of ") {
+			sig = strings.TrimPrefix(sig, "method of "+d.Container)
+		}
+		return "**method** `" + d.Name + "`" + sig
+	case analysis.KindProperty:
+		return "**property** `" + d.FQN + "`"
 	case analysis.KindConstant:
 		return "**const** `" + d.FQN + "`"
 	case analysis.KindNamespace:
@@ -82,4 +89,17 @@ func symbolKindFromDecl(d analysis.Decl) defines.SymbolKind {
 func indexWorkspaceRoots(roots []string) {
 	files, decls := analysisSession.IndexWorkspace(roots)
 	logrus.Infof("analysis index: scanned %d files, %d declarations (lexer-only, no exec parse)", files, decls)
+}
+
+func contentForPath(path string) string {
+	path = strings.TrimPrefix(path, "file://")
+	for uri, doc := range documents {
+		if uriToPath(uri) == path || uri == path {
+			return doc.Content
+		}
+	}
+	if d, ok := analysisSession.Get(pathToURI(path)); ok {
+		return d.Content
+	}
+	return ""
 }
